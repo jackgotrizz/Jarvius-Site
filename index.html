@@ -49,6 +49,8 @@ input,button{border-radius:999px;padding:10px 16px}
 <div id="log" aria-live="polite"></div>
 <p id="status">Set your free API key, then type or tap Hands-free and say "Jarvis, help".</p>
 <form id="f">
+  <input type="file" id="file" hidden>
+  <button type="button" id="attach">File</button>
   <button type="button" id="mic" aria-pressed="false">Hands-free</button>
   <input id="q" placeholder="Ask anything" autocomplete="off">
   <button>Send</button>
@@ -112,19 +114,56 @@ function command(text){
     window.speechSynthesis?.cancel();document.body.classList.remove("busy");
     if(t.startsWith("cancel")){timers.forEach(clearTimeout);timers=[];say("Timers cancelled.")}
   }
-  else if(/^clear (the )?chat$/.test(t)){$("log").textContent="";history.length=0}
+  else if(/^clear (the )?chat$/.test(t)){$("log").textContent="";history.length=0;pending=null}
   else return false;
   $("q").value="";
   return true;
 }
+const MAX=1024**3;
+const TYPES={pdf:"application/pdf",png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",heic:"image/heic",mp4:"video/mp4",mov:"video/quicktime",webm:"video/webm",mp3:"audio/mp3",wav:"audio/wav",m4a:"audio/mp4",ogg:"audio/ogg",flac:"audio/flac"};
+const TEXT=/\.(txt|md|csv|json|html|css|js|ts|py|java|c|cpp|xml|log)$/i;
+let pending=null;
+async function upload(file){
+  if(file.size>MAX){say("That file is over the 1 GB limit, sir.");return}
+  const ext=file.name.split(".").pop().toLowerCase();
+  const type=TEXT.test(file.name)?"text/plain":TYPES[ext];
+  if(!type){say("I can't read that type. Try a PDF, picture, video, audio or text file.");return}
+  if(!apiKey){setKey();if(!apiKey)return}
+  busy=true;$("status").textContent="Uploading "+file.name+"... keep this page open.";
+  const api="https://generativelanguage.googleapis.com/";
+  const auth={"x-goog-api-key":apiKey};
+  try{
+    const start=await fetch(api+"upload/v1beta/files",{method:"POST",headers:{...auth,"X-Goog-Upload-Protocol":"resumable","X-Goog-Upload-Command":"start","X-Goog-Upload-Header-Content-Length":file.size,"X-Goog-Upload-Header-Content-Type":type,"Content-Type":"application/json"},body:JSON.stringify({file:{display_name:file.name}})});
+    const url=start.headers.get("x-goog-upload-url");
+    if(!url)throw new Error((await start.json()).error?.message||"Upload could not start");
+    const res=await fetch(url,{method:"POST",headers:{"X-Goog-Upload-Offset":"0","X-Goog-Upload-Command":"upload, finalize"},body:file});
+    let f=(await res.json()).file;
+    if(!f)throw new Error("Upload failed");
+    while(f.state==="PROCESSING"){
+      $("status").textContent="Processing your file...";
+      await new Promise(r=>setTimeout(r,3000));
+      f=await (await fetch(api+"v1beta/"+f.name,{headers:auth})).json();
+    }
+    if(f.state==="FAILED"||!f.uri)throw new Error("The file could not be processed");
+    pending={fileData:{mimeType:type,fileUri:f.uri}};
+    add("Attached: "+file.name,true);
+    $("status").textContent="File ready. Ask me about it.";
+  }catch(e){$("status").textContent="Upload failed: "+e.message}
+  busy=false;
+}
+$("attach").onclick=()=>$("file").click();
+$("file").onchange=e=>{const f=e.target.files[0];e.target.value="";if(f&&!busy)upload(f)};
+document.ondragover=e=>e.preventDefault();
+document.ondrop=e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f&&!busy)upload(f)};
+
 async function ask(text){
   text=text.trim();
   if(!text||busy)return;
   if(!apiKey){setKey();if(!apiKey)return}
   add(text,true);$("q").value="";
-  if(command(text))return;
+  if(!pending&&command(text))return;
   busy=true;$("status").textContent="Thinking...";
-  history.push({role:"user",parts:[{text}]});
+  history.push({role:"user",parts:pending?[pending,{text}]:[{text}]});
   const body=JSON.stringify({
     systemInstruction:{parts:[{text:"You are Jarvis, a calm, witty British-style AI butler. Call the user sir or boss. Answer in 1 to 3 short sentences of plain text. It is now "+new Date().toString()}]},
     contents:history.slice(-20)
@@ -142,6 +181,7 @@ async function ask(text){
   }
   busy=false;
   if(reply){
+    pending=null;
     history.push({role:"model",parts:[{text:reply}]});
     add(reply);speak(reply);$("status").textContent="Ready.";
   }else{
@@ -192,3 +232,4 @@ $("mic").onclick=()=>{
 </script>
 </body>
 </html>
+
