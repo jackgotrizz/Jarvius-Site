@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jarvis</title>
+<style>
+:root{--bg:#07131f;--panel:#0e2233;--ink:#e6f4ff;--dim:#8fb0c7;--glow:#5fe0c8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column;max-width:720px;margin-inline:auto;padding:16px;gap:12px}
+header{display:flex;align-items:center;gap:16px}
+h1{font-size:1.6rem;font-weight:300;margin:0;flex:1}
+#wave{display:flex;gap:4px;align-items:center;height:36px}
+#wave i{width:4px;height:6px;background:var(--glow);border-radius:2px}
+.busy #wave i{animation:w .7s infinite alternate ease-in-out}
+#wave i:nth-child(2n){animation-delay:.2s}#wave i:nth-child(3n){animation-delay:.4s}
+@keyframes w{to{height:34px}}
+#log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px}
+.msg{padding:10px 14px;border-radius:12px;background:var(--panel);white-space:pre-wrap;max-width:90%}
+.me{align-self:flex-end;background:#17405a}
+form{display:flex;gap:8px}
+input,button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid #27506d;border-radius:10px;padding:10px 12px}
+input{flex:1;min-width:0}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--glow)}
+#status{color:var(--dim);font-size:.85rem;margin:0}
+body{background:radial-gradient(circle at 50% 0,#12344d,var(--bg) 60%) fixed}
+#wave{justify-content:center;width:150px;height:150px;margin:0 auto;flex:none;border-radius:50%;border:1px solid #5fe0c855;box-shadow:0 0 40px #5fe0c844,inset 0 0 35px #5fe0c833;transition:box-shadow .3s}
+#wave i{width:6px;height:10px;border-radius:3px}
+.busy #wave{box-shadow:0 0 70px #5fe0c8aa,inset 0 0 50px #5fe0c866}
+@keyframes w{to{height:70px}}
+h1{letter-spacing:.04em;text-shadow:0 0 18px #5fe0c888}
+.msg{border:1px solid #27506d;animation:in .2s ease-out}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+.msg a{color:var(--glow)}
+input,button{border-radius:999px;padding:10px 16px}
+#mic[aria-pressed=true]{background:var(--glow);color:#04121c}
+#status{text-align:center}
+@media(max-height:600px){#wave{width:90px;height:90px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Jarvis</h1>
+  <button id="key">Set API key</button>
+</header>
+  <div id="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div id="log" aria-live="polite"></div>
+<p id="status">Set your free API key, then type or tap Hands-free and say "Jarvis, help".</p>
+<form id="f">
+  <button type="button" id="mic" aria-pressed="false">Hands-free</button>
+  <input id="q" placeholder="Ask anything" autocomplete="off">
+  <button>Send</button>
+</form>
+<script>
+const $=id=>document.getElementById(id);
+const MODELS=["gemini-3.5-flash-lite","gemini-3.8-flash"];
+const history=[];
+let apiKey="",busy=false;
+try{apiKey=localStorage.getItem("k")||""}catch(e){}
+
+function add(text,me){
+  const d=document.createElement("div");
+  d.className="msg"+(me?" me":"");
+  d.textContent=text;
+  $("log").append(d);
+  $("log").scrollTop=1e9;
+}
+function setKey(){
+  const k=prompt("Paste your Gemini API key (it stays in this browser)",apiKey);
+  if(k===null)return;
+  apiKey=k.trim();
+  try{localStorage.setItem("k",apiKey)}catch(e){}
+  $("status").textContent=apiKey?"Ready.":"No key set.";
+}
+function speak(t){
+  if(!window.speechSynthesis)return;
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(t.replace(/[*#`_]/g,""));
+  u.voice=speechSynthesis.getVoices().find(v=>v.lang==="en-GB")||null;
+  u.onstart=()=>document.body.classList.add("busy");
+  u.onend=u.onerror=()=>document.body.classList.remove("busy");
+  speechSynthesis.speak(u);
+}
+const SITES={youtube:"https://youtube.com",google:"https://google.com",spotify:"https://open.spotify.com",gmail:"https://mail.google.com",netflix:"https://netflix.com",maps:"https://maps.google.com"};
+let timers=[];
+function say(t){add(t);speak(t)}
+function go(url,label){
+  const w=window.open(url,"_blank");
+  if(w){say("Opening "+label+".");return}
+  say("Tap the link to open "+label+".");
+  const a=document.createElement("a");
+  a.href=url;a.target="_blank";a.textContent=" Open "+label;
+  $("log").lastChild.append(a);$("log").scrollTop=1e9;
+}
+function command(text){
+  const t=text.toLowerCase().replace(/[.?!]+$/,"").trim();
+  let m;
+  if(/^(help|what can you do)$/.test(t))say("Try: open YouTube, search for something, play a song, what time is it, set a timer for 5 minutes, stop, or clear chat. Or ask me anything.");
+  else if((m=t.match(/^open (\w+)$/))&&SITES[m[1]])go(SITES[m[1]],m[1]);
+  else if(m=t.match(/^(?:search for|search|google) (.+)/))go("https://google.com/search?q="+encodeURIComponent(m[1]),"search results");
+  else if(m=t.match(/^play (.+)/))go("https://youtube.com/results?search_query="+encodeURIComponent(m[1]),"YouTube results");
+  else if(/^what(?: time is it|'s the time| is the time)$/.test(t))say("It's "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+", sir.");
+  else if(/^what(?:'s| is) (?:the date|today's date)$|^what day is it$/.test(t))say("Today is "+new Date().toLocaleDateString("en-US",{weekday:"long",month:"long",day:"numeric"})+".");
+  else if(m=t.match(/^(?:set a )?timer for (\d+|one|a) (second|minute|hour)s?$/)){
+    const n=+m[1]||1, ms=n*{second:1e3,minute:6e4,hour:36e5}[m[2]];
+    timers.push(setTimeout(()=>say("Sir, your timer is done."),ms));
+    say("Timer set for "+n+" "+m[2]+(n>1?"s":"")+".");
+  }
+  else if(/^(stop|be quiet|cancel timers?)$/.test(t)){
+    window.speechSynthesis?.cancel();document.body.classList.remove("busy");
+    if(t.startsWith("cancel")){timers.forEach(clearTimeout);timers=[];say("Timers cancelled.")}
+  }
+  else if(/^clear (the )?chat$/.test(t)){$("log").textContent="";history.length=0}
+  else return false;
+  $("q").value="";
+  return true;
+}
+async function ask(text){
+  text=text.trim();
+  if(!text||busy)return;
+  if(!apiKey){setKey();if(!apiKey)return}
+  add(text,true);$("q").value="";
+  if(command(text))return;
+  busy=true;$("status").textContent="Thinking...";
+  history.push({role:"user",parts:[{text}]});
+  const body=JSON.stringify({
+    systemInstruction:{parts:[{text:"You are Jarvis, a calm, witty British-style AI butler. Call the user sir or boss. Answer in 1 to 3 short sentences of plain text. It is now "+new Date().toString()}]},
+    contents:history.slice(-20)
+  });
+  let reply="",err="";
+  for(const m of MODELS){
+    try{
+      const res=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+m+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},body});
+      const data=await res.json();
+      if(!res.ok){err=data.error?.message||res.status;continue}
+      reply=(data.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");
+      if(reply)break;
+      err="Empty reply";
+    }catch(e){err=e.message}
+  }
+  busy=false;
+  if(reply){
+    history.push({role:"model",parts:[{text:reply}]});
+    add(reply);speak(reply);$("status").textContent="Ready.";
+  }else{
+    history.pop();
+    $("status").textContent="That didn't work: "+err;
+  }
+}
+$("f").onsubmit=e=>{e.preventDefault();ask($("q").value)};
+$("key").onclick=setKey;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let on=false,rec=null,armed=0;
+function listen(){
+  if(!on||rec)return;
+  if(window.speechSynthesis?.speaking||busy){setTimeout(listen,400);return}
+  rec=new SR();rec.lang=navigator.language?.startsWith("en")?navigator.language:"en-US";
+  rec.interimResults=true;rec.maxAlternatives=5;
+  rec.onstart=()=>$("status").textContent='Mic is on. Say "Jarvis, what time is it?"';
+  rec.onresult=e=>{
+    const res=e.results[e.results.length-1];
+    const heard=res[0].transcript.trim();
+    $("status").textContent="Heard: "+heard;
+    if(!res.isFinal)return;
+    const wake=/\b(?:jarvis|jervis|jarvas|jarvus|travis|service|drivers)\b[,.!?]*\s*(.*)/i;
+    const m=Array.from(res,x=>x.transcript.trim().match(wake)).find(Boolean);
+    if(m&&m[1]){armed=0;ask(m[1])}
+    else if(m){armed=Date.now()+8000;say("Yes, sir?")}
+    else if(Date.now()<armed){armed=0;ask(heard)}
+    else $("status").textContent='Heard "'+heard+'". Start with "Jarvis".';
+  };
+  rec.onerror=e=>{
+    if(["no-speech","aborted"].includes(e.error))return;
+    const why={"not-allowed":"The mic is blocked. Allow it in the address bar settings, then reload.","service-not-allowed":"This browser won't allow speech recognition. Try Chrome.","audio-capture":"No microphone found. Check your device settings.",network:"Speech service unreachable. Check your internet, or try Chrome."};
+    toggle(false);$("status").textContent=why[e.error]||"Mic problem: "+e.error;
+  };
+  rec.onend=()=>{rec=null;setTimeout(listen,300)};
+  try{rec.start()}catch(e){rec=null;toggle(false);$("status").textContent="Mic could not start: "+e.message}
+}
+function toggle(v){
+  on=v;$("mic").setAttribute("aria-pressed",v);
+  $("status").textContent=v?'Listening. Say "Jarvis" and then your command.':"Hands-free off.";
+  if(v)listen();else rec?.abort();
+}
+$("mic").onclick=()=>{
+  if(!SR){$("status").textContent="Voice input isn't supported here. Try Chrome or Edge.";return}
+  if(!window.isSecureContext||window.self!==window.top){$("status").textContent="The mic may not work here. Open your https website in Chrome.";}
+  toggle(!on);
+};
+</script>
+</body>
+</html>
